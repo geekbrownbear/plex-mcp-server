@@ -1,13 +1,30 @@
 services:
   plex-mcp-server:
     build: .
-    image: ghcr.io/vladimir-tutin/plex-mcp-server:latest
+    image: plex-mcp-server:local
     restart: unless-stopped
     init: true
     ports:
       - "${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_PUBLISHED_PORT:-3001}:3001"
+    # Values come from a local .env file or from the deployment tool's stack
+    # variables (Dockhand, Portainer); either way they reach the container below.
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      PLEX_URL: ${PLEX_URL:-}
+      PLEX_TOKEN: ${PLEX_TOKEN:-}
+      MCP_TRANSPORT: ${MCP_TRANSPORT:-streamable-http}
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_ALLOW_UNAUTHENTICATED: ${MCP_ALLOW_UNAUTHENTICATED:-false}
+      MCP_ALLOW_MEDIA_DELETE: ${MCP_ALLOW_MEDIA_DELETE:-false}
+      MCP_LOCAL_FILES_DIR: ${MCP_LOCAL_FILES_DIR:-}
+      MCP_OAUTH_ENABLED: ${MCP_OAUTH_ENABLED:-false}
+      MCP_OAUTH_ISSUER: ${MCP_OAUTH_ISSUER:-}
+      MCP_OAUTH_AUDIENCE: ${MCP_OAUTH_AUDIENCE:-}
     security_opt:
       - no-new-privileges:true
     cap_drop:

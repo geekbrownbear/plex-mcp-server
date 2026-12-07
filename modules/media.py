@@ -1,5 +1,7 @@
 from modules import mcp, connect_to_plex
 from modules.profiles import server_for_user
+from modules.safety import (check_remote_url, media_delete_allowed, resolve_local_path,
+                            safe_filename, strip_token)
 import asyncio
 from typing import List
 from plexapi.exceptions import NotFound # type: ignore
@@ -32,7 +34,6 @@ async def media_search(query: str, content_type: str = None) -> str:
         # Prepare the search query parameters
         params = {
             "query": query,
-            "X-Plex-Token": plex_token,
             "limit": 100,  # Ensure we get a good number of results
             "includeCollections": 1,
             "includeExternalMedia": 1
@@ -63,8 +64,11 @@ async def media_search(query: str, content_type: str = None) -> str:
                 params["type"] = content_type
                 
         # Add headers for JSON response
+        # The token travels in a header, never in the URL, so it cannot end up in
+        # error messages, proxies or logs.
         headers = {
-            'Accept': 'application/json'
+            'Accept': 'application/json',
+            'X-Plex-Token': plex_token
         }
         
         # Construct the URL
@@ -901,14 +905,14 @@ async def media_get_artwork(media_title: str = None, media_id: int = None, libra
                 result[img_type] = {
                     "filename": f"{media.title}_{img_type}.jpg",
                     "type": img_type,
-                    "url": img_url,
+                    "url": strip_token(img_url),
                     "versions_available": len(available_versions)
                 }
                 continue
             
             # Get the image data
             import requests
-            response = requests.get(img_url)
+            response = requests.get(img_url, timeout=30)
             
             if response.status_code != 200:
                 result[img_type] = {"error": f"Failed to download {img_type} image: HTTP {response.status_code}"}
@@ -918,7 +922,14 @@ async def media_get_artwork(media_title: str = None, media_id: int = None, libra
             
             # Handle file output
             if output_format == "file_path":
-                file_path = os.path.join(output_dir, f"{media.title}_{img_type}.jpg")
+                try:
+                    target_dir = resolve_local_path(output_dir, must_exist=False)
+                    if not os.path.isdir(target_dir):
+                        raise ValueError("Output directory does not exist")
+                except ValueError as path_error:
+                    result[img_type] = {"error": str(path_error)}
+                    continue
+                file_path = os.path.join(target_dir, f"{safe_filename(media.title)}_{img_type}.jpg")
                 
                 # Save the file
                 try:
@@ -962,6 +973,9 @@ async def media_delete(media_title: str = None, media_id: int = None, library_na
         media_id: ID of the media to delete (optional if media_title is provided)
         library_name: Optional library name to limit search to when using media_title
     """
+    if not media_delete_allowed():
+        return json.dumps({"error": "Deleting media is disabled on this server. "
+                                    "Set MCP_ALLOW_MEDIA_DELETE=true to enable it."}, indent=4)
     try:
         plex = connect_to_plex()
         
@@ -1200,12 +1214,13 @@ async def media_set_artwork(media_title: str, library_name: str = None,
         # Upload the artwork
         upload_fn = getattr(media, upload_method)
         
-        if filepath:
-            if not os.path.isfile(filepath):
-                return f"Artwork file not found: {filepath}"
-            upload_fn(filepath=filepath)
-        else:  # url
-            upload_fn(url=url)
+        try:
+            if filepath:
+                upload_fn(filepath=resolve_local_path(filepath))
+            else:  # url
+                upload_fn(url=check_remote_url(url))
+        except ValueError as source_error:
+            return f"Error: {source_error}"
         
         # Lock the artwork if requested
         if lock:

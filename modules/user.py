@@ -608,7 +608,7 @@ async def user_get_statistics(time_period: str = "last_24_hours", username: str 
         }
         
         # Make the request to get statistics
-        response = requests.get(stats_url, headers=headers)
+        response = requests.get(stats_url, headers=headers, timeout=30)
         if response.status_code != 200:
             return json.dumps({"error": f"Failed to fetch statistics: HTTP {response.status_code}"})
         

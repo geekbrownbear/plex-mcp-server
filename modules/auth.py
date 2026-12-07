@@ -12,6 +12,8 @@ import aiohttp
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 
+from modules.safety import env_flag
+
 
 class OAuthConfig:
     """Configuration for OAuth authentication."""
@@ -27,7 +29,7 @@ class OAuthConfig:
     def _load(self):
         """Lazy load configuration from environment variables."""
         if not self._loaded:
-            self._enabled = os.getenv("MCP_OAUTH_ENABLED", "false").lower() == "true"
+            self._enabled = env_flag("MCP_OAUTH_ENABLED", False)
             self._issuer = os.getenv("MCP_OAUTH_ISSUER", "")
             self._server_url = os.getenv("MCP_SERVER_URL", "")
             self._jwks_cache_ttl = int(os.getenv("MCP_OAUTH_JWKS_CACHE_TTL", "3600"))
@@ -206,6 +208,7 @@ async def validate_token(token: str) -> Dict[str, Any]:
             issuer=oauth_config.issuer,
             audience=audience,
             options={
+                "require": ["exp"],
                 "verify_signature": True,
                 "verify_exp": True,
                 "verify_aud": bool(audience),

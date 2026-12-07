@@ -1,5 +1,6 @@
 from modules import mcp, connect_to_plex
 from modules.profiles import server_for_user
+from modules.safety import check_remote_url, resolve_local_path
 from typing import List, Optional
 import asyncio
 from plexapi import utils
@@ -285,12 +286,9 @@ async def playlist_upload_poster(playlist_title: str = None, playlist_id: int = 
         # Upload from URL
         if poster_url:
             try:
-                response = requests.get(poster_url)
-                if response.status_code != 200:
-                    return json.dumps({"error": f"Failed to download image from URL: {response.status_code}"}, indent=4)
-                
-                # Upload the poster
-                playlist.uploadPoster(url=poster_url)
+                # Plex downloads the image itself; this server never fetches a
+                # caller-supplied URL.
+                playlist.uploadPoster(url=check_remote_url(poster_url))
                 return json.dumps({
                     "updated": True,
                     "poster_source": "url",
@@ -301,12 +299,9 @@ async def playlist_upload_poster(playlist_title: str = None, playlist_id: int = 
         
         # Upload from file
         if poster_filepath:
-            if not os.path.exists(poster_filepath):
-                return json.dumps({"error": f"File not found: {poster_filepath}"}, indent=4)
-            
             try:
                 # Upload the poster
-                playlist.uploadPoster(filepath=poster_filepath)
+                playlist.uploadPoster(filepath=resolve_local_path(poster_filepath))
                 return json.dumps({
                     "updated": True,
                     "poster_source": "file",

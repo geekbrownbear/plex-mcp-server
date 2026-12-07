@@ -1,4 +1,6 @@
 import argparse
+import hmac
+import ipaddress
 import sys
 import os
 import json
@@ -41,6 +43,7 @@ from modules.auth import (
     get_protected_resource_metadata,
     get_www_authenticate_header
 )
+from modules.safety import env_flag
 
 # Import all tools to ensure they are registered with MCP
 # Library module functions
@@ -124,6 +127,47 @@ from modules.client import (
     client_navigate, 
     client_set_streams
 )
+
+def _static_token() -> str:
+    """Shared secret for HTTP clients when OAuth is not in use (MCP_AUTH_TOKEN)."""
+    return os.environ.get("MCP_AUTH_TOKEN", "").strip()
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+class StaticTokenMiddleware:
+    """Require `Authorization: Bearer <MCP_AUTH_TOKEN>` on every HTTP request.
+
+    The simple option for a private network, where a full OAuth provider is more
+    than the job needs. Pure ASGI for the same reason as OAuthMiddleware.
+    """
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        expected = _static_token()
+        supplied = extract_bearer_token(Request(scope, receive).headers.get("authorization")) or ""
+        if not expected or not hmac.compare_digest(supplied.encode(), expected.encode()):
+            response = Response(
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+                content="Authorization required"
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
 
 class OAuthMiddleware:
     """Pure ASGI middleware to validate OAuth tokens for protected endpoints.
@@ -234,6 +278,8 @@ def _build_oauth_extras():
     middleware = []
 
     if not oauth_config.enabled:
+        if _static_token():
+            middleware.append(Middleware(StaticTokenMiddleware))
         return routes, middleware
 
     async def handle_authorize_redirect(request: Request):
@@ -427,7 +473,8 @@ def main():
     parser.add_argument('--transport', choices=['stdio', 'sse', 'streamable-http'],
                         default=os.environ.get('MCP_TRANSPORT', 'sse'),
                         help='Transport method (default: MCP_TRANSPORT, otherwise sse)')
-    parser.add_argument('--host', default='0.0.0.0', help='Host to bind to (for SSE)')
+    parser.add_argument('--host', default='127.0.0.1',
+                        help='Host to bind to for HTTP transports (default: 127.0.0.1)')
     parser.add_argument('--port', type=int, default=3001, help='Port to listen on (for SSE)')
     parser.add_argument('--debug', action='store_true', help='Enable debug mode')
     
@@ -439,8 +486,7 @@ def main():
     
     # OAuth configuration arguments
     parser.add_argument('--oauth-enabled', action='store_true',
-                        default=os.environ.get('MCP_OAUTH_ENABLED', '').lower() == 'true',
-                        help='Enable OAuth authentication')
+                        help='Enable OAuth authentication (default: MCP_OAUTH_ENABLED)')
     parser.add_argument('--oauth-issuer', default=os.environ.get('MCP_OAUTH_ISSUER'),
                         help='OAuth issuer URL (e.g., Authentik provider URL)')
     parser.add_argument('--server-url', default=os.environ.get('MCP_SERVER_URL'),
@@ -451,6 +497,26 @@ def main():
     args = parser.parse_args()
     if args.transport not in ('stdio', 'sse', 'streamable-http'):
         parser.error('MCP_TRANSPORT must be stdio, sse, or streamable-http')
+
+    # A mistyped switch must stop the server, not quietly leave it open.
+    try:
+        args.oauth_enabled = args.oauth_enabled or env_flag('MCP_OAUTH_ENABLED')
+        allow_unauthenticated = env_flag('MCP_ALLOW_UNAUTHENTICATED')
+        env_flag('MCP_ALLOW_MEDIA_DELETE')
+    except ValueError as error:
+        parser.error(str(error))
+
+    static_token = _static_token()
+    if static_token and len(static_token) < 16:
+        parser.error('MCP_AUTH_TOKEN must be at least 16 characters')
+    if args.transport != 'stdio' and not (args.oauth_enabled or static_token):
+        if not _is_loopback(args.host) and not allow_unauthenticated:
+            parser.error(
+                f'Refusing to listen on {args.host} without authentication: anyone who can '
+                'reach the port would control Plex. Set MCP_AUTH_TOKEN (or enable OAuth), '
+                'or set MCP_ALLOW_UNAUTHENTICATED=true to accept that.')
+        print('Warning: no authentication configured; every client that can reach this '
+              'server controls Plex.', file=sys.stderr)
 
     # Apply configuration updates to modules
     # This ensures that both CLI args and environment variables (loaded above)
