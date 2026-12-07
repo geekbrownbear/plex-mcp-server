@@ -58,17 +58,17 @@ PLEX_TOKEN=your-plex-token
 MCP_BIND_ADDRESS=192.168.1.20
 MCP_PUBLISHED_PORT=3001
 MCP_SERVER_URL=http://192.168.1.20:3001
+MCP_AUTH_TOKEN=output-of-openssl-rand-hex-32
 MCP_OAUTH_ENABLED=false
 ```
 
 Replace `192.168.1.10` with the Plex address and `192.168.1.20` with the Docker
-host's address. Without OAuth, anyone who can reach this port can use the tools.
-The supplied example file defaults to loopback (`127.0.0.1`) instead, for access
-from the Docker host only. Keep `.env` private.
+host's address. The container listens on all interfaces, so it refuses to start
+unless `MCP_AUTH_TOKEN` is set (or OAuth is enabled); see
+[Private network access](#private-network-access). Keep `.env` private.
 
 ```bash
-docker compose pull
-docker compose up -d --no-build
+docker compose up -d --build
 docker compose logs -f
 ```
 
@@ -291,8 +291,33 @@ For Docker stdio, the MCP client must launch the container with `docker run --rm
 no port mapping is needed.
 
 OAuth is optional on both HTTP transports. Enable it with `--oauth-enabled` or
-`MCP_OAUTH_ENABLED=true`, using the issuer settings below. Without OAuth, anyone
-who can reach the endpoints can call the tools; use an appropriate network boundary.
+`MCP_OAUTH_ENABLED=true`, using the issuer settings below. For a private network,
+use a shared token instead.
+
+#### Private network access
+
+Direct execution binds to `127.0.0.1` by default. To listen on any other address
+(including inside Docker) the server needs one of:
+
+- `MCP_AUTH_TOKEN`: a shared secret of at least 16 characters. Every request must
+  carry `Authorization: Bearer <token>`; anything else gets `401`.
+- OAuth, as described below.
+- `MCP_ALLOW_UNAUTHENTICATED=true`: no authentication. Anyone who can reach the
+  port controls Plex.
+
+Clients that cannot send a header themselves can go through a local bridge, e.g.
+`mcp-proxy --transport streamablehttp -H Authorization "Bearer <token>" http://192.168.1.20:3001/mcp`
+or `npx mcp-remote http://192.168.1.20:3001/mcp --allow-http --header "Authorization: Bearer <token>"`.
+
+Other safety switches, all off by default:
+
+| Variable | Effect |
+|---|---|
+| `MCP_ALLOW_MEDIA_DELETE=true` | Enables `media_delete`, which removes files from disk. |
+| `MCP_LOCAL_FILES_DIR=/path` | The only directory artwork tools may read from (`filepath`, `poster_path`, ...) or write to (`output_format="file_path"`). Unset disables local paths; URLs still work. |
+
+Tool results never contain the Plex token: it is sent to Plex in a header and
+removed from any URL or error text before a result is returned.
 
 Both SSE and Streamable HTTP validate Host and Origin headers to block DNS-rebinding
 attacks (a malicious web page driving your server through your browser). `--server-url`

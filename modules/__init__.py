@@ -1,13 +1,36 @@
+import functools
 import os
 import time
 from mcp.server.fastmcp import FastMCP # type: ignore
 from plexapi.server import PlexServer # type: ignore
 from plexapi.myplex import MyPlexAccount # type: ignore
+from modules.safety import redact
 
 # Environment initialization is handled by plex_mcp_server.py
 
 # Initialize FastMCP server
 mcp = FastMCP("plex-server")
+
+# Every tool result passes through redact(), so a Plex token can never reach the
+# client whatever error text or URL a tool happens to return.
+_register_tool = mcp.tool
+
+
+def _tool(*args, **kwargs):
+    register = _register_tool(*args, **kwargs)
+
+    def decorator(func):
+        @functools.wraps(func)
+        async def redacted(*call_args, **call_kwargs):
+            return redact(await func(*call_args, **call_kwargs))
+
+        register(redacted)
+        return func
+
+    return decorator
+
+
+mcp.tool = _tool
 
 # Global variables for Plex connection
 plex_url = os.environ.get("PLEX_URL", "")

@@ -1,5 +1,7 @@
 from modules import mcp, connect_to_plex
 import os
+import re
+import sys
 from typing import Dict, List, Any, Optional
 import json
 import asyncio
@@ -177,7 +179,7 @@ async def server_get_plex_logs(num_lines: int = 100, log_type: str = "server", s
                 return f"Downloaded data is not a valid zip file. Length: {len(logs_path_or_data)}"
         
     except Exception as e:
-        return f"Error getting Plex logs: {str(e)}\n{traceback.format_exc()}"
+        return f"Error getting Plex logs: {str(e)}"
 
 @mcp.tool()
 async def server_get_info() -> str:
@@ -321,10 +323,9 @@ async def server_get_butler_tasks() -> str:
         url = f"{base_url}/butler"
         headers = {'X-Plex-Token': token, 'Accept': 'application/xml'}
         
-        # Disable SSL verification if using https
-        verify = False if base_url.startswith('https') else True
+
         
-        response = requests.get(url, headers=headers, verify=verify)
+        response = requests.get(url, headers=headers, timeout=30)
         
         if response.status_code == 200:
             # Parse the XML response
@@ -367,12 +368,7 @@ async def server_get_butler_tasks() -> str:
             }, indent=4)
             
     except Exception as e:
-        import traceback
-        return json.dumps({
-            "status": "error", 
-            "message": str(e),
-            "traceback": traceback.format_exc()
-        }, indent=4)
+        return json.dumps({"status": "error", "message": str(e)}, indent=4)
 
 @mcp.tool()
 async def server_get_alerts(timeout: int = 15) -> str:
@@ -393,7 +389,7 @@ async def server_get_alerts(timeout: int = 15) -> str:
         # Define callback function to process alerts
         def alert_callback(data):
             # Print the raw data to help with debugging
-            print(f"Raw alert data received: {data}")
+            print(f"Raw alert data received: {data}", file=sys.stderr)
             
             try:
                 # Extract alert information from the raw notification data
@@ -407,7 +403,7 @@ async def server_get_alerts(timeout: int = 15) -> str:
                 alert_text = f"ALERT: {alert_type} - {alert_title} - {alert_description}"
                 
                 # Print to console in real-time
-                print(alert_text)
+                print(alert_text, file=sys.stderr)
                 
                 # Store alert info for JSON response
                 alert_info = {
@@ -419,14 +415,14 @@ async def server_get_alerts(timeout: int = 15) -> str:
                 }
                 alerts_data.append(alert_info)
             except Exception as e:
-                print(f"Error processing alert data: {e}")
+                print(f"Error processing alert data: {e}", file=sys.stderr)
                 # Still try to store some information even if processing fails
                 alerts_data.append({
                     "error": str(e),
                     "raw_data": str(data)
                 })
         
-        print(f"Starting alert listener for {timeout} seconds...")
+        print(f"Starting alert listener for {timeout} seconds...", file=sys.stderr)
         
         # Start the alert listener
         listener = plex.startAlertListener(alert_callback)
@@ -436,7 +432,7 @@ async def server_get_alerts(timeout: int = 15) -> str:
         
         # Stop the listener
         listener.stop()
-        print(f"Alert listener stopped after {timeout} seconds.")
+        print(f"Alert listener stopped after {timeout} seconds.", file=sys.stderr)
         
         # Format alerts as JSON
         return json.dumps({"status": "success", "data": alerts_data}, indent=4)
@@ -467,17 +463,19 @@ async def server_run_butler_task(task_name: str) -> str:
         token = plex._token
         
         # Use the correct URL structure: /butler/{taskName}
+        # Task names are plain words; anything else could address another endpoint.
+        if not re.fullmatch(r"[A-Za-z]+", task_name or ""):
+            return json.dumps({"status": "error", "message": "Invalid butler task name"}, indent=4)
         url = f"{base_url}/butler/{task_name}"
         headers = {'X-Plex-Token': token}
         
-        # Disable SSL verification if using https
-        verify = False if base_url.startswith('https') else True
+
         
-        print(f"Running butler task: {task_name}")
-        response = requests.post(url, headers=headers, verify=verify)
+        print(f"Running butler task: {task_name}", file=sys.stderr)
+        response = requests.post(url, headers=headers, timeout=30)
         
-        print(f"Response status: {response.status_code}")
-        print(f"Response text: {response.text}")
+        print(f"Response status: {response.status_code}", file=sys.stderr)
+
         
         # Add 202 Accepted to the list of successful status codes
         if response.status_code in [200, 201, 202, 204]:
@@ -488,7 +486,6 @@ async def server_run_butler_task(task_name: str) -> str:
             
             # Try to extract a cleaner error message from the HTML response if possible
             if "<html>" in response.text:
-                import re
                 # Try to extract the status message from an HTML response (like "404 Not Found")
                 title_match = re.search(r'<title>(.*?)</title>', response.text)
                 if title_match and title_match.group(1):
@@ -505,12 +502,7 @@ async def server_run_butler_task(task_name: str) -> str:
             }, indent=4)
             
     except Exception as e:
-        import traceback
-        return json.dumps({
-            "status": "error", 
-            "message": str(e),
-            "traceback": traceback.format_exc()
-        }, indent=4)
+        return json.dumps({"status": "error", "message": str(e)}, indent=4)
 
 @mcp.tool()
 async def server_empty_trash(library_name: str = None) -> str:

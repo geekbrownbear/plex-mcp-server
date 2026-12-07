@@ -1,6 +1,7 @@
 from plexapi.collection import Collection # type: ignore
 from typing import List, Dict, Any
 from modules import mcp, connect_to_plex
+from modules.safety import check_remote_url, resolve_local_path
 import os
 from plexapi.exceptions import NotFound, BadRequest  # type: ignore
 import json
@@ -767,17 +768,17 @@ async def collection_edit(collection_title: str = None, collection_id: int = Non
         
         # Handle artwork
         if poster_path:
-            collection.uploadPoster(filepath=poster_path)
+            collection.uploadPoster(filepath=resolve_local_path(poster_path))
             changes.append("poster (from file)")
         elif poster_url:
-            collection.uploadPoster(url=poster_url)
+            collection.uploadPoster(url=check_remote_url(poster_url))
             changes.append("poster (from URL)")
         
         if background_path:
-            collection.uploadArt(filepath=background_path)
+            collection.uploadArt(filepath=resolve_local_path(background_path))
             changes.append("background art (from file)")
         elif background_url:
-            collection.uploadArt(url=background_url)
+            collection.uploadArt(url=check_remote_url(background_url))
             changes.append("background art (from URL)")
         
         # Handle advanced settings
